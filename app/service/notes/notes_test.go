@@ -102,6 +102,93 @@ func TestBuilder_Build(t *testing.T) {
 	assert.Equal(t, testData(t, "release-notes.txt"), txt)
 }
 
+func TestBuilder_Build_MatchPriority(t *testing.T) {
+	tmpl := `{{range .Categories}}{{.Title}}:{{range .PRs}} #{{.Number}}{{end}}{{range .Commits}} @{{.SHA}}{{end}}
+{{end}}`
+	categories := []CategoryConfig{
+		{
+			Title:       "Features",
+			Labels:      []string{"feature"},
+			BranchRe:    regexp.MustCompile(`^feature/`),
+			CommitMsgRe: regexp.MustCompile(`^feat:`),
+		},
+		{
+			Title:    "Fixes",
+			Labels:   []string{"bug"},
+			BranchRe: regexp.MustCompile(`^fix/`),
+		},
+		{
+			Title:    "Chores",
+			Labels:   []string{"chore"},
+			BranchRe: regexp.MustCompile(`^feature/chore-`),
+		},
+	}
+
+	prs := []git.PullRequest{
+		// Matches Features by label, Fixes by branch.
+		{Number: 1, SourceBranch: "fix/dual", Labels: []string{"feature"}, ReceivedBySHAs: []string{"c1"}},
+		// Matches Features and Fixes by label only (no branch match).
+		{Number: 2, SourceBranch: "other/multi-label", Labels: []string{"bug", "feature"}},
+		// Matches Features and Chores by branch only (no label match).
+		{Number: 3, SourceBranch: "feature/chore-deps"},
+		// Ignored even though it matches both branch and label.
+		{Number: 4, SourceBranch: "feature/ignored", Labels: []string{"ignore", "bug"}},
+		// Unmatched -> Unused.
+		{Number: 5, SourceBranch: "docs/readme"},
+	}
+	commits := []git.Commit{
+		{SHA: "c1", Message: "feat: covered by pr 1"},
+		{SHA: "c2", Message: "feat: standalone commit"},
+	}
+
+	tests := []struct {
+		name     string
+		priority MatchPriority
+		want     string
+	}{
+		{
+			name:     "default uses branch priority",
+			priority: "",
+			want:     "Features: #2 #3 @c2\nFixes: #1\nChores:\nUnused: #5\n",
+		},
+		{
+			name:     "branch priority",
+			priority: MatchPriorityBranch,
+			want:     "Features: #2 #3 @c2\nFixes: #1\nChores:\nUnused: #5\n",
+		},
+		{
+			name:     "labels priority",
+			priority: MatchPriorityLabels,
+			want:     "Features: #1 #2 #3 @c2\nFixes:\nChores:\nUnused: #5\n",
+		},
+		{
+			name:     "none allows multiple categories",
+			priority: MatchPriorityNone,
+			want:     "Features: #1 #2 #3 @c2\nFixes: #1 #2\nChores: #3\nUnused: #5\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, err := NewBuilder(Config{
+				Categories:    categories,
+				MatchPriority: tt.priority,
+				Template:      tmpl,
+				UnusedTitle:   "Unused",
+				IgnoreLabels:  []string{"ignore"},
+			}, &eval.Evaluator{}, nil)
+			require.NoError(t, err)
+
+			txt, err := svc.Build(context.Background(), BuildRequest{
+				ClosedPRs: prs,
+				Commits:   commits,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, txt)
+		})
+	}
+}
+
 func TestBuilder_sortPRs(t *testing.T) {
 	tm := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	tests := []struct {

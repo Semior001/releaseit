@@ -61,33 +61,14 @@ func (s *Builder) Build(ctx context.Context, req BuildRequest) (string, error) {
 		commitIDxBySHA[commit.SHA] = i
 	}
 
-	for _, category := range s.Categories {
-		categoryData := categoryTmplData{Title: category.Title}
+	data.Categories = make([]categoryTmplData, len(s.Categories))
+	for i, category := range s.Categories {
+		data.Categories[i] = categoryTmplData{Title: category.Title}
+	}
 
-		for i, pr := range req.ClosedPRs {
-			if len(lo.Intersect(pr.Labels, s.IgnoreLabels)) > 0 {
-				usedPRs[i] = true
-				continue
-			}
-
-			hasBranchPrefix := category.BranchRe != nil && category.BranchRe.MatchString(pr.SourceBranch)
-			hasAnyOfLabels := len(lo.Intersect(pr.Labels, category.Labels)) > 0
-
-			if !hasAnyOfLabels && !hasBranchPrefix {
-				continue
-			}
-
-			usedPRs[i] = true
-			categoryData.PRs = append(categoryData.PRs, pr)
-			for _, commit := range pr.ReceivedBySHAs {
-				if commitIdx, ok := commitIDxBySHA[commit]; ok {
-					usedCommits[commitIdx] = true
-				}
-			}
-		}
-
-		s.sortPRs(categoryData.PRs)
-		data.Categories = append(data.Categories, categoryData)
+	s.assignPRs(req.ClosedPRs, data.Categories, commitIDxBySHA, usedPRs, usedCommits)
+	for i := range data.Categories {
+		s.sortPRs(data.Categories[i].PRs)
 	}
 
 	for categoryIdx, category := range s.Categories {
@@ -146,6 +127,74 @@ func (s *Builder) Build(ctx context.Context, req BuildRequest) (string, error) {
 	}
 
 	return res, nil
+}
+
+func (s *Builder) assignPRs(
+	prs []git.PullRequest,
+	categories []categoryTmplData,
+	commitIDxBySHA map[string]int,
+	usedPRs []bool,
+	usedCommits []bool,
+) {
+	priority := s.effectiveMatchPriority()
+	markMatched := func(prIdx, catIdx int, pr git.PullRequest) {
+		usedPRs[prIdx] = true
+		categories[catIdx].PRs = append(categories[catIdx].PRs, pr)
+		for _, commit := range pr.ReceivedBySHAs {
+			if commitIdx, ok := commitIDxBySHA[commit]; ok {
+				usedCommits[commitIdx] = true
+			}
+		}
+	}
+
+	for i, pr := range prs {
+		if len(lo.Intersect(pr.Labels, s.IgnoreLabels)) > 0 {
+			usedPRs[i] = true
+			continue
+		}
+
+		if priority == MatchPriorityNone {
+			for catIdx, category := range s.Categories {
+				if matchBranch(category, pr) || matchLabels(category, pr) {
+					markMatched(i, catIdx, pr)
+				}
+			}
+			continue
+		}
+
+		if catIdx := s.matchCategoryWithPriority(pr, priority); catIdx >= 0 {
+			markMatched(i, catIdx, pr)
+		}
+	}
+}
+
+func (s *Builder) matchCategoryWithPriority(pr git.PullRequest, priority MatchPriority) int {
+	first, second := matchBranch, matchLabels
+	if priority == MatchPriorityLabels {
+		first, second = matchLabels, matchBranch
+	}
+
+	if idx := s.firstMatchingCategory(pr, first); idx >= 0 {
+		return idx
+	}
+	return s.firstMatchingCategory(pr, second)
+}
+
+func (s *Builder) firstMatchingCategory(pr git.PullRequest, match func(CategoryConfig, git.PullRequest) bool) int {
+	for i, category := range s.Categories {
+		if match(category, pr) {
+			return i
+		}
+	}
+	return -1
+}
+
+func matchBranch(category CategoryConfig, pr git.PullRequest) bool {
+	return category.BranchRe != nil && category.BranchRe.MatchString(pr.SourceBranch)
+}
+
+func matchLabels(category CategoryConfig, pr git.PullRequest) bool {
+	return len(lo.Intersect(pr.Labels, category.Labels)) > 0
 }
 
 func (s *Builder) sortPRs(prs []git.PullRequest) {
