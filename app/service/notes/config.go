@@ -10,6 +10,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// MatchPriority specifies whether a PR may appear in multiple categories and
+// which matcher takes precedence when deduplicating.
+type MatchPriority string
+
+const (
+	// MatchPriorityNone disables deduplication; a PR may appear in multiple categories.
+	MatchPriorityNone MatchPriority = "none"
+	// MatchPriorityBranch places a PR in at most one category, preferring branch regexp matches over labels.
+	MatchPriorityBranch MatchPriority = "branch"
+	// MatchPriorityLabels places a PR in at most one category, preferring label matches over branch regexps.
+	MatchPriorityLabels MatchPriority = "labels"
+)
+
 // Config describes the configuration of the changelog builder.
 type Config struct {
 	Categories []CategoryConfig `yaml:"categories"` // categories to parse in pull requests
@@ -17,6 +30,10 @@ type Config struct {
 	// field, by which pull requests must be sorted, in format +|-field
 	// currently supported fields: number, author, title, closed
 	SortField string `yaml:"sort_field"`
+
+	// MatchPriority controls single-category deduplication and matcher precedence:
+	// "branch" (default), "labels", or "none".
+	MatchPriority MatchPriority `yaml:"match_priority"`
 
 	Template     string   `yaml:"template"`      // template for a changelog.
 	UnusedTitle  string   `yaml:"unused_title"`  // if set, the unused category will be built under this title at the, end of the changelog
@@ -63,6 +80,13 @@ func (c *Config) validate() error {
 		}
 	}
 
+	switch c.MatchPriority {
+	case "", MatchPriorityNone, MatchPriorityBranch, MatchPriorityLabels:
+	default:
+		return fmt.Errorf("invalid match_priority %q: expected %q, %q, or %q",
+			c.MatchPriority, MatchPriorityBranch, MatchPriorityLabels, MatchPriorityNone)
+	}
+
 	return nil
 }
 
@@ -75,6 +99,16 @@ func (c *Config) defaults() {
 	if c.Template == "" {
 		c.Template = defaultTemplate
 	}
+	if c.MatchPriority == "" {
+		c.MatchPriority = MatchPriorityBranch
+	}
+}
+
+func (c *Config) effectiveMatchPriority() MatchPriority {
+	if c.MatchPriority == "" {
+		return MatchPriorityBranch
+	}
+	return c.MatchPriority
 }
 
 // ConfigFromFile reads the configuration from the file.

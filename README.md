@@ -344,6 +344,7 @@ type TicketNode struct {
 | categories.branch         | A regular expression to match source branch name to the corresponding category.                                                                         |
 | categories.commit_message | A regular expression to match commit message to the corresponding category.                                                                             |
 | sort_field                | Field, by which pull requests must be sorted, in format +&#124;-field currently supported fields: `number`, `author`, `title`, `closed`                 |
+| match_priority            | Controls whether a PR may appear in multiple categories and which matcher wins: `branch` (default, single category), `labels` (single category), or `none` (allow multiple categories) |
 | template                  | Template for a changelog in golang's text template language                                                                                             |
 | unused_title              | If set, the unused category will be built under this title at the end of the changelog                                                                  |
 | ignore_labels             | An array of labels, to match pull request labels against. If PR contains any of the defined ignore labels - this PR won't be provided to the template   |

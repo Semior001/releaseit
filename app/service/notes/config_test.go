@@ -24,6 +24,18 @@ func TestConfig_validate(t *testing.T) {
 		cfg := Config{Categories: []CategoryConfig{{Branch: `[\]`}}, Template: "test"}
 		assert.ErrorContains(t, cfg.validate(), "invalid regexp for branch")
 	})
+
+	t.Run("invalid match_priority", func(t *testing.T) {
+		cfg := Config{Categories: []CategoryConfig{{}}, Template: "test", MatchPriority: "invalid"}
+		assert.ErrorContains(t, cfg.validate(), "invalid match_priority")
+	})
+
+	t.Run("valid match_priority values", func(t *testing.T) {
+		for _, p := range []MatchPriority{"", MatchPriorityNone, MatchPriorityBranch, MatchPriorityLabels} {
+			cfg := Config{Categories: []CategoryConfig{{}}, Template: "test", MatchPriority: p}
+			assert.NoError(t, cfg.validate())
+		}
+	})
 }
 
 const testCfg = `categories:
@@ -59,9 +71,10 @@ func TestConfigFromFile(t *testing.T) {
 			{Title: "**🐛 Fixes**", Branch: "^fix/", BranchRe: regexp.MustCompile("^fix/")},
 			{Title: "**🔧 Maintenance**", Branch: "^chore/", BranchRe: regexp.MustCompile("^chore/")},
 		},
-		SortField:    "+closed",
-		Template:     defaultTemplate,
-		UnusedTitle:  "**❓ Unlabeled**",
-		IgnoreLabels: []string{"ignore"},
+		SortField:     "+closed",
+		MatchPriority: MatchPriorityBranch,
+		Template:      defaultTemplate,
+		UnusedTitle:   "**❓ Unlabeled**",
+		IgnoreLabels:  []string{"ignore"},
 	}, cfg)
 }
